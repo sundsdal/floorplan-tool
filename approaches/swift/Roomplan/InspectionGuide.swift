@@ -98,6 +98,27 @@ private final class InspectionRedirectDelegate: NSObject, URLSessionTaskDelegate
     }
 }
 
+private enum InspectionServiceOrigin {
+    private static let deployed = URL(string: "https://floorplan-ai-vrefqfdtpa-lz.a.run.app")!
+
+    static var current: URL {
+        guard let configured = Bundle.main.object(forInfoDictionaryKey: "ROOMPLAN_INSPECTION_SERVICE_ORIGIN") as? String,
+              !configured.isEmpty, !configured.contains("$("),
+              let origin = cleanHTTPSOrigin(configured) else { return deployed }
+        return origin
+    }
+
+    private static func cleanHTTPSOrigin(_ value: String) -> URL? {
+        guard let components = URLComponents(string: value),
+              components.scheme?.lowercased() == "https",
+              components.host != nil,
+              components.user == nil, components.password == nil,
+              components.path.isEmpty,
+              components.query == nil, components.fragment == nil else { return nil }
+        return components.url
+    }
+}
+
 @MainActor
 final class InspectionGuide: NSObject, ObservableObject, RoomDelegate {
     @Published var link: InspectionLink?
@@ -140,7 +161,7 @@ final class InspectionGuide: NSObject, ObservableObject, RoomDelegate {
     private let imageContext = CIContext()
     private let redirectDelegate = InspectionRedirectDelegate()
     private lazy var httpSession = URLSession(configuration: .ephemeral, delegate: redirectDelegate, delegateQueue: nil)
-    private let cloudOrigin = URL(string: "https://floorplan-ai-vrefqfdtpa-lz.a.run.app")!
+    private let cloudOrigin = InspectionServiceOrigin.current
     var sessionID: String? { session?.sessionId }
     var finalizeOnly: Bool { session?.finalizeOnly == true }
 

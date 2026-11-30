@@ -15,6 +15,7 @@
 <key>NSLocalNetworkUsageDescription</key><string>Appen kobler befaringen til jobbkortet på lokalnettet.</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 <key>ROOMPLAN_INSPECTION_ORIGIN</key><string>$(ROOMPLAN_INSPECTION_ORIGIN)</string>
+<key>ROOMPLAN_INSPECTION_SERVICE_ORIGIN</key><string>$(ROOMPLAN_INSPECTION_SERVICE_ORIGIN)</string>
 <key>UILaunchScreen</key><dict/>
 <key>GIDClientID</key><string>$(ROOMPLAN_GOOGLE_IOS_CLIENT_ID)</string>
 <key>GIDServerClientID</key><string>$(ROOMPLAN_GOOGLE_WEB_CLIENT_ID)</string>

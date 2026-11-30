@@ -20,7 +20,7 @@ After sign-in, the app sends up to 12 sampled images and the RoomPlan object inv
 
 ## Guided risk inspection
 
-Set `ROOMPLAN_INSPECTION_ORIGIN` to the authorized Risikovurdering origin when signing the app. The job card opens an inspection in Floorplan Scan. RoomPlan supplies the map and camera pose, while LiveKit carries the AR camera frames and microphone to Gemini 3.8 Live.
+Set `ROOMPLAN_INSPECTION_ORIGIN` to the authorized Risikovurdering origin when signing the app. For an isolated deployment, set `ROOMPLAN_INSPECTION_SERVICE_ORIGIN` to that deployment's HTTPS service origin (no path, query, fragment, credentials, or trailing slash). If it is unset or remains an unexpanded build variable, Floorplan Scan uses `https://floorplan-ai-vrefqfdtpa-lz.a.run.app` for compatibility. The job card opens an inspection in Floorplan Scan. RoomPlan supplies the map and camera pose, while LiveKit carries the AR camera frames and microphone to Gemini 3.8 Live.
 
 The floorplan service sends the committed inspection video and room timestamps to Gemini 4 Hydrogen in the EU. It can ask the live guide for a new close-up in a room that was already scanned. Live names rooms during the walk and accepts spoken corrections. The iPhone segments captures at detected door crossings and keeps the floor in one AR coordinate system throughout the scan. The job card receives room names and completed geometry during the visit.
 
