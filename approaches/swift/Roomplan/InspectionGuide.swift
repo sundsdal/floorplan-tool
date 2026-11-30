@@ -89,6 +89,20 @@ private struct SpatialSnapshot: Encodable {
     let image: String
 }
 
+/// Deliberately excludes camera pose and imagery: this is the lightweight job-card preview.
+private struct FloorDraftGeometry: Encodable, Equatable {
+    let capturedAt: Int64
+    let walls: [LiveMapLine]
+    let doors: [LiveMapLine]
+    let windows: [LiveMapLine]
+    let rooms: [SpatialRoom]
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.walls == rhs.walls && lhs.doors == rhs.doors
+            && lhs.windows == rhs.windows && lhs.rooms == rhs.rooms
+    }
+}
+
 private final class InspectionRedirectDelegate: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse,
@@ -154,6 +168,10 @@ final class InspectionGuide: NSObject, ObservableObject, RoomDelegate {
     private var locationSending = false
     private var pendingLocation: SpatialLocation?
     private var snapshotSending = false
+    private var lastDraftGeometry: FloorDraftGeometry?
+    private var lastDraftAttempt: Int64 = 0
+    private var draftGeometryTask: Task<Void, Never>?
+    private var draftGeometryTaskID: UUID?
     private var eventTask: Task<Void, Never>?
     private var eventCursor = 0
     private var pendingEvents: [Data] = []
@@ -437,6 +455,7 @@ final class InspectionGuide: NSObject, ObservableObject, RoomDelegate {
             pendingLocation = location
             sendPendingLocation()
         }
+        queueFloorDraft(snapshot: snapshot, capturedAt: now)
         guard now - lastSnapshotSent >= 15_000, !snapshotSending,
               let session, let startTime else { return }
         let renderer = ImageRenderer(content:
@@ -466,6 +485,38 @@ final class InspectionGuide: NSObject, ObservableObject, RoomDelegate {
                 // The next snapshot will retry using the newest map and pose.
             }
         }
+    }
+
+    private func queueFloorDraft(snapshot: LiveMapSnapshot, capturedAt: Int64) {
+        // A blank capture would erase a useful job-card preview while tracking is relocalizing.
+        guard !snapshot.walls.isEmpty || !snapshot.doors.isEmpty || !snapshot.windows.isEmpty || !snapshot.rooms.isEmpty,
+              let session, draftGeometryTask == nil else { return }
+        let payload = FloorDraftGeometry(capturedAt: capturedAt, walls: snapshot.walls, doors: snapshot.doors,
+                                         windows: snapshot.windows, rooms: snapshot.rooms)
+        guard payload != lastDraftGeometry, capturedAt - lastDraftAttempt >= 3_000,
+              let body = try? JSONEncoder().encode(payload), body.count <= 1_024 * 1_024 else { return }
+        lastDraftAttempt = capturedAt
+        let taskID = UUID()
+        draftGeometryTaskID = taskID
+        let task = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if draftGeometryTaskID == taskID {
+                    draftGeometryTask = nil
+                    draftGeometryTaskID = nil
+                }
+            }
+            do {
+                _ = try await cloudRequest(
+                    "/api/livekit/session/\(session.sessionId)/inspection/floor/draft",
+                    method: "PUT", body: body, timeout: 12)
+                guard !Task.isCancelled, self.session?.sessionId == session.sessionId else { return }
+                lastDraftGeometry = payload
+            } catch {
+                // The 200ms spatial loop retries the latest map after the throttle interval.
+            }
+        }
+        draftGeometryTask = task
     }
 
     private func sendPendingLocation() {
@@ -713,6 +764,11 @@ final class InspectionGuide: NSObject, ObservableObject, RoomDelegate {
         eventTask = nil
         recordingTask?.cancel()
         keepaliveTask?.cancel()
+        draftGeometryTask?.cancel()
+        draftGeometryTask = nil
+        draftGeometryTaskID = nil
+        lastDraftGeometry = nil
+        lastDraftAttempt = 0
         reliableTask?.cancel()
         reliableTask = nil
         reliableTaskID = nil

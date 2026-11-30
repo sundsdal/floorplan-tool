@@ -1,3 +1,4 @@
+import { BodyTooLarge, readBodyWithinLimit } from "@/lib/bounded-body";
 import {
 	jobRequestHeaders,
 	readInspectionLink,
@@ -9,32 +10,6 @@ export const runtime = "nodejs";
 
 const maxBytes = 27 * 1024 * 1024;
 type Context = { params: Promise<{ sessionId: string }> };
-
-class TooLarge extends Error {}
-
-async function bodyWithinLimit(request: Request) {
-	const declared = Number(request.headers.get("content-length"));
-	if (Number.isFinite(declared) && declared > maxBytes) throw new TooLarge();
-	const reader = request.body?.getReader();
-	if (!reader) return null;
-	const chunks: Uint8Array[] = [];
-	let size = 0;
-	try {
-		while (true) {
-			const { done, value } = await reader.read();
-			if (done) break;
-			size += value.byteLength;
-			if (size > maxBytes) {
-				await reader.cancel();
-				throw new TooLarge();
-			}
-			chunks.push(value);
-		}
-		return Buffer.concat(chunks);
-	} finally {
-		reader.releaseLock();
-	}
-}
 
 export async function PUT(request: Request, context: Context) {
 	const { sessionId } = await context.params;
@@ -49,9 +24,9 @@ export async function PUT(request: Request, context: Context) {
 
 	let body: Buffer | null;
 	try {
-		body = await bodyWithinLimit(request);
+		body = await readBodyWithinLimit(request, maxBytes);
 	} catch (error) {
-		if (error instanceof TooLarge)
+		if (error instanceof BodyTooLarge)
 			return Response.json(
 				{ error: "Floorplan is too large" },
 				{ status: 413 },

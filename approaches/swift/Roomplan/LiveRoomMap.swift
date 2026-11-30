@@ -12,7 +12,7 @@ struct LiveMapPoint: Codable, Sendable, Equatable {
     }
 }
 
-struct LiveMapLine: Codable, Identifiable, Sendable {
+struct LiveMapLine: Codable, Identifiable, Sendable, Equatable {
     let id: String
     let start: LiveMapPoint
     let end: LiveMapPoint
@@ -24,7 +24,7 @@ struct LiveMapRoom: Identifiable, Sendable {
     let position: LiveMapPoint
 }
 
-struct SpatialRoom: Codable, Sendable {
+struct SpatialRoom: Codable, Sendable, Equatable {
     let id: String
     let name: String
     let polygon: [LiveMapPoint]
