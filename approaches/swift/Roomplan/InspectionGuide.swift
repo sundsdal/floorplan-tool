@@ -89,12 +89,47 @@ private struct SpatialSnapshot: Encodable {
     let image: String
 }
 
+/// Deliberately excludes camera pose and imagery: this is the lightweight job-card preview.
+private struct FloorDraftGeometry: Encodable, Equatable {
+    let capturedAt: Int64
+    let walls: [LiveMapLine]
+    let doors: [LiveMapLine]
+    let windows: [LiveMapLine]
+    let rooms: [SpatialRoom]
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.walls == rhs.walls && lhs.doors == rhs.doors
+            && lhs.windows == rhs.windows && lhs.rooms == rhs.rooms
+    }
+}
+
 private final class InspectionRedirectDelegate: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest,
                     completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         completionHandler(nil)
+    }
+}
+
+private enum InspectionServiceOrigin {
+    private static let deployed = URL(string: "https://floorplan-ai-vrefqfdtpa-lz.a.run.app")!
+
+    static var current: URL {
+        guard let configured = Bundle.main.object(forInfoDictionaryKey: "ROOMPLAN_INSPECTION_SERVICE_ORIGIN") as? String,
+              !configured.isEmpty, !configured.contains("$("),
+              let origin = cleanHTTPSOrigin(configured) else { return deployed }
+        return origin
+    }
+
+    private static func cleanHTTPSOrigin(_ value: String) -> URL? {
+        guard let components = URLComponents(string: value),
+              components.scheme?.lowercased() == "https",
+              components.host != nil,
+              components.user == nil, components.password == nil,
+              components.path.isEmpty,
+              components.query == nil, components.fragment == nil else { return nil }
+        return components.url
     }
 }
 
@@ -133,6 +168,10 @@ final class InspectionGuide: NSObject, ObservableObject, RoomDelegate {
     private var locationSending = false
     private var pendingLocation: SpatialLocation?
     private var snapshotSending = false
+    private var lastDraftGeometry: FloorDraftGeometry?
+    private var lastDraftAttempt: Int64 = 0
+    private var draftGeometryTask: Task<Void, Never>?
+    private var draftGeometryTaskID: UUID?
     private var eventTask: Task<Void, Never>?
     private var eventCursor = 0
     private var pendingEvents: [Data] = []
@@ -140,7 +179,7 @@ final class InspectionGuide: NSObject, ObservableObject, RoomDelegate {
     private let imageContext = CIContext()
     private let redirectDelegate = InspectionRedirectDelegate()
     private lazy var httpSession = URLSession(configuration: .ephemeral, delegate: redirectDelegate, delegateQueue: nil)
-    private let cloudOrigin = URL(string: "https://floorplan-ai-vrefqfdtpa-lz.a.run.app")!
+    private let cloudOrigin = InspectionServiceOrigin.current
     var sessionID: String? { session?.sessionId }
     var finalizeOnly: Bool { session?.finalizeOnly == true }
 
@@ -318,7 +357,8 @@ final class InspectionGuide: NSObject, ObservableObject, RoomDelegate {
         }
     }
 
-    private func cloudRequest(_ path: String, method: String = "GET", body: Data? = nil, timeout: TimeInterval = 900) async throws -> Data {
+    private func cloudRequest(_ path: String, method: String = "GET", body: Data? = nil,
+                              contentType: String = "application/json", timeout: TimeInterval = 900) async throws -> Data {
         guard let user = GIDSignIn.sharedInstance.currentUser else { throw URLError(.userAuthenticationRequired) }
         let refreshed = try await user.refreshTokensIfNeeded()
         guard let token = refreshed.idToken?.tokenString,
@@ -326,7 +366,7 @@ final class InspectionGuide: NSObject, ObservableObject, RoomDelegate {
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = method
         request.httpBody = body
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(contentType, forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(token)", forHTTPHeaderField: "X-Serverless-Authorization")
         if let session { request.setValue("Bearer \(session.sessionToken)", forHTTPHeaderField: "Authorization") }
         let (data, response) = try await httpSession.data(for: request)
@@ -415,6 +455,7 @@ final class InspectionGuide: NSObject, ObservableObject, RoomDelegate {
             pendingLocation = location
             sendPendingLocation()
         }
+        queueFloorDraft(snapshot: snapshot, capturedAt: now)
         guard now - lastSnapshotSent >= 15_000, !snapshotSending,
               let session, let startTime else { return }
         let renderer = ImageRenderer(content:
@@ -444,6 +485,38 @@ final class InspectionGuide: NSObject, ObservableObject, RoomDelegate {
                 // The next snapshot will retry using the newest map and pose.
             }
         }
+    }
+
+    private func queueFloorDraft(snapshot: LiveMapSnapshot, capturedAt: Int64) {
+        // A blank capture would erase a useful job-card preview while tracking is relocalizing.
+        guard !snapshot.walls.isEmpty || !snapshot.doors.isEmpty || !snapshot.windows.isEmpty || !snapshot.rooms.isEmpty,
+              let session, draftGeometryTask == nil else { return }
+        let payload = FloorDraftGeometry(capturedAt: capturedAt, walls: snapshot.walls, doors: snapshot.doors,
+                                         windows: snapshot.windows, rooms: snapshot.rooms)
+        guard payload != lastDraftGeometry, capturedAt - lastDraftAttempt >= 3_000,
+              let body = try? JSONEncoder().encode(payload), body.count <= 1_024 * 1_024 else { return }
+        lastDraftAttempt = capturedAt
+        let taskID = UUID()
+        draftGeometryTaskID = taskID
+        let task = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if draftGeometryTaskID == taskID {
+                    draftGeometryTask = nil
+                    draftGeometryTaskID = nil
+                }
+            }
+            do {
+                _ = try await cloudRequest(
+                    "/api/livekit/session/\(session.sessionId)/inspection/floor/draft",
+                    method: "PUT", body: body, timeout: 12)
+                guard !Task.isCancelled, self.session?.sessionId == session.sessionId else { return }
+                lastDraftGeometry = payload
+            } catch {
+                // The 200ms spatial loop retries the latest map after the throttle interval.
+            }
+        }
+        draftGeometryTask = task
     }
 
     private func sendPendingLocation() {
@@ -562,6 +635,35 @@ final class InspectionGuide: NSObject, ObservableObject, RoomDelegate {
 
     private var publishedFinalRooms = false
 
+    /// Uploads the durable floor deliverable before finalization. The package is intentionally
+    /// marked uploaded by the caller only after this request returns a 2xx response.
+    func uploadFloor(_ package: CachedInspectionFloorPackage) async throws {
+        guard let session else { throw URLError(.notConnectedToInternet) }
+        if package.uploaded { return }
+        let document = try Data(contentsOf: package.documentURL, options: .mappedIfSafe)
+        let model = try Data(contentsOf: package.modelURL, options: .mappedIfSafe)
+        guard document.count <= CachedInspectionFloorPackage.maximumDocumentBytes,
+              !model.isEmpty, model.count <= CachedInspectionFloorPackage.maximumModelBytes else {
+            throw URLError(.dataLengthExceedsMaximum)
+        }
+        let boundary = "Floorplan-\(UUID().uuidString)"
+        var body = Data()
+        func append(_ value: String) { body.append(contentsOf: value.utf8) }
+        func part(name: String, filename: String, type: String, data: Data) {
+            append("--\(boundary)\r\n")
+            append("Content-Disposition: form-data; name=\"\(name)\"; filename=\"\(filename)\"\r\n")
+            append("Content-Type: \(type)\r\n\r\n")
+            body.append(data)
+            append("\r\n")
+        }
+        part(name: "document", filename: "floor.json", type: "application/json", data: document)
+        part(name: "model", filename: "floor.usdz", type: "model/vnd.usdz+zip", data: model)
+        append("--\(boundary)--\r\n")
+        status = "Laster opp plantegning og 3D-modell …"
+        _ = try await cloudRequest("/api/livekit/session/\(session.sessionId)/inspection/floor", method: "PUT", body: body,
+                                   contentType: "multipart/form-data; boundary=\(boundary)", timeout: 180)
+    }
+
     private enum InspectionSynchronizationError: Error { case waitingForVideo }
 
     private func finalizeRequest(path: String, body: Data) async throws -> Data {
@@ -662,6 +764,11 @@ final class InspectionGuide: NSObject, ObservableObject, RoomDelegate {
         eventTask = nil
         recordingTask?.cancel()
         keepaliveTask?.cancel()
+        draftGeometryTask?.cancel()
+        draftGeometryTask = nil
+        draftGeometryTaskID = nil
+        lastDraftGeometry = nil
+        lastDraftAttempt = 0
         reliableTask?.cancel()
         reliableTask = nil
         reliableTaskID = nil

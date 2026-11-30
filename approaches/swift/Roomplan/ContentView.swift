@@ -344,19 +344,17 @@ struct FloorDetail: View {
         defer { busy = false }
         do {
             let ordered = rooms.sorted { $0.createdAt < $1.createdAt }
-            let captures = try ordered.map { try store.capturedRoom($0) }
             exports = []
             preview = nil
             warnings = []
-            let structure = try await StructureBuilder(options: [.beautifyObjects]).capturedStructure(from: captures)
-            var document = FloorplanDocument()
-            for capture in structure.rooms {
-                let saved = zip(ordered, captures).first { $0.1.identifier == capture.identifier }?.0
-                let converted = RoomPlanConverter.convert(capture)
-                let annotation = saved.flatMap { RoomAnnotationStore.load(directory: store.roomDirectory($0)) }
-                let annotated = annotation?.applying(to: converted) ?? converted
-                document.add(annotated, roomName: annotation?.name ?? saved?.name)
+            let sources = try ordered.map { room in
+                FloorStructureBuilder.Source(room: room, capture: try store.capturedRoom(room),
+                                             annotation: RoomAnnotationStore.load(directory: store.roomDirectory(room)),
+                                             stableRoomID: nil)
             }
+            let floor = try await FloorStructureBuilder.build(sources: sources)
+            let structure = floor.structure
+            let document = floor.document
             let svg = SVGRenderer.render(document: document)
             let directory = store.roomDirectory(ordered[0])
             let jsonURL = directory.appending(path: "floor.json")

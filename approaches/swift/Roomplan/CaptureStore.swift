@@ -386,26 +386,48 @@ final class CaptureStore: NSObject, ObservableObject, RoomCaptureSessionDelegate
         inspection.busy = true
         defer { inspection.busy = false }
         do {
-            let convertedRooms = try inspectionRooms.map { item in
-                (item: item, document: RoomPlanConverter.convert(try capturedRoom(item.saved)))
+            // A finalize-only session can be a recovery for an older client that never saved
+            // RoomPlan captures. Keep that protocol path intact rather than fabricating a floor.
+            let floorPackage: CachedInspectionFloorPackage?
+            if inspectionRooms.isEmpty {
+                floorPackage = nil
+            } else if let visit = inspection.link?.visit, let cached = CachedInspectionFloorPackage.load(visit: visit) {
+                floorPackage = cached
+            } else if let visit = inspection.link?.visit {
+                let sources = try inspectionRooms.map { item in
+                    let saved = rooms.first(where: { $0.id == item.saved.id }) ?? item.saved
+                    return FloorStructureBuilder.Source(
+                        room: saved, capture: try capturedRoom(saved),
+                        annotation: RoomAnnotationStore.load(directory: roomDirectory(saved)),
+                        stableRoomID: item.id.uuidString.lowercased())
+                }
+                floorPackage = try CachedInspectionFloorPackage.store(
+                    visit: visit, result: try await FloorStructureBuilder.build(sources: sources))
+            } else {
+                throw URLError(.badURL)
             }
             inspectionFinalizationStarted = true
-            let submittedRooms = convertedRooms.map { item, converted in
+            let submittedRooms = try inspectionRooms.map { item in
                 let saved = rooms.first(where: { $0.id == item.saved.id }) ?? item.saved
                 let annotation = RoomAnnotationStore.load(directory: roomDirectory(saved))
+                let converted = RoomPlanConverter.convert(try capturedRoom(saved))
                 var document = annotation?.applying(to: converted) ?? converted
                 if !document.floorplan.rooms.isEmpty { document.floorplan.rooms[0].id = item.id.uuidString.lowercased() }
                 return InspectionGuide.ScannedRoom(roomId: item.id.uuidString.lowercased(), name: saved.name,
                                                    document: document, report: annotation?.markdown)
             }
             try await inspection.publishRooms(submittedRooms)
+            if let floorPackage, !floorPackage.uploaded {
+                try await inspection.uploadFloor(floorPackage)
+                _ = try floorPackage.markingUploaded()
+            }
             try await inspection.finalize(rooms: submittedRooms)
             await inspection.disconnect()
             inspection.status = "Befaringen er sendt til jobbkortet."
             inspection.link = nil
             inspectionFinalizationStarted = false
         } catch {
-            inspection.status = "Kunne ikke sende befaringen. Prøv igjen."
+            inspection.status = "Kunne ikke sende befaringen. Plantegningen er lagret lokalt; prøv igjen."
         }
     }
 

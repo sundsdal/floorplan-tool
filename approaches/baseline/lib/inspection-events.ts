@@ -123,6 +123,7 @@ export class Conflict extends Error {}
 const auth = new GoogleAuth({
 	scopes: ["https://www.googleapis.com/auth/devstorage.read_write"],
 });
+const idClients = new Map<string, ReturnType<typeof auth.getIdTokenClient>>();
 export function checkOrigin(link: Link) {
 	const configured = process.env.INSPECTION_PUBLIC_ORIGIN;
 	const origin = new URL(link.origin);
@@ -184,17 +185,48 @@ async function store(sessionId: string, state: Journal, generation: string) {
 	if (!res.ok) throw new Error("Cannot persist inspection");
 	return true;
 }
-async function patchJob(sessionId: string, link: Link, event: unknown) {
+export async function jobRequestHeaders(link: Link) {
 	checkOrigin(link);
+	const headers = new Headers({
+		Authorization: `Bearer ${link.token}`,
+	});
+	const audience = process.env.INSPECTION_JOB_RUN_AUDIENCE;
+	if (audience) {
+		if (audience !== new URL(link.origin).origin)
+			throw new Error("Invalid job service audience");
+		let client = idClients.get(audience);
+		if (!client) {
+			client = auth.getIdTokenClient(audience);
+			idClients.set(audience, client);
+			client.catch(() => {
+				if (idClients.get(audience) === client) idClients.delete(audience);
+			});
+		}
+		const authorization = new Headers(
+			await (await client).getRequestHeaders(),
+		).get("authorization");
+		if (!authorization?.startsWith("Bearer "))
+			throw new Error("Missing job service identity token");
+		headers.set("X-Serverless-Authorization", authorization);
+	}
+	return headers;
+}
+export async function readInspectionLink(sessionId: string) {
+	const { state } = await current(sessionId);
+	if (!state) throw new Unlinked();
+	const link = inspectionLink.parse(state.link);
+	checkOrigin(link);
+	return link;
+}
+async function patchJob(sessionId: string, link: Link, event: unknown) {
+	const headers = await jobRequestHeaders(link);
+	headers.set("Content-Type", "application/json");
 	const res = await fetch(
 		new URL(`/api/jobs/${link.job}/inspections/${link.visit}`, link.origin),
 		{
 			method: "PATCH",
 			redirect: "error",
-			headers: {
-				"Content-Type": "application/json",
-				Authorization: `Bearer ${link.token}`,
-			},
+			headers,
 			body: JSON.stringify({ sessionId, event }),
 			signal: AbortSignal.timeout(15000),
 		},

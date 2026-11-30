@@ -2,13 +2,13 @@ import { GoogleAuth } from "google-auth-library";
 import { z } from "zod";
 import { recordingPlaylist } from "./livekit-session";
 
-const capturedAt = z
+export const capturedAt = z
 	.number()
 	.int()
 	.min(1_000_000_000_000)
 	.max(4_200_000_000_000);
 const coordinate = z.number().min(-10_000).max(10_000);
-const point = z.object({ x: coordinate, y: coordinate }).strict();
+export const point = z.object({ x: coordinate, y: coordinate }).strict();
 const heading = z
 	.object({
 		x: z.number().min(-1.01).max(1.01),
@@ -29,16 +29,32 @@ export const spatialLocationSchema = z
 	})
 	.strict();
 
-const segment = z
+export const segment = z
 	.object({ id: z.string().min(1).max(200), start: point, end: point })
 	.strict();
-const mapRoom = z
+export const mapRoom = z
 	.object({
 		id,
 		name: roomName,
 		polygon: z.array(point).min(3).max(1000),
 	})
 	.strict();
+
+/**
+ * The geometry-only RoomPlan snapshot sent while capture is still in progress.
+ * Keep this separate from `spatialSnapshotSchema`: draft updates deliberately
+ * exclude the image and device pose that are persisted with spatial snapshots.
+ */
+export const floorDraftSchema = z
+	.object({
+		capturedAt,
+		walls: z.array(segment).max(2000),
+		doors: z.array(segment).max(1000),
+		windows: z.array(segment).max(1000),
+		rooms: z.array(mapRoom).max(100),
+	})
+	.strict();
+export type FloorDraft = z.infer<typeof floorDraftSchema>;
 const jpeg = z
 	.string()
 	.max(350_000)
