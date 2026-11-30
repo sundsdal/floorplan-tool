@@ -16,6 +16,7 @@
 		996A5C0AC5696537F88B2717 /* InspectionGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD2B5DA7B47463EAEEE22EDB /* InspectionGuide.swift */; };
 		9E47F7B02D4FFC97C4C95A02 /* RoomplanApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B24CB24A93EE055427841733 /* RoomplanApp.swift */; };
 		A164A91177309BAFF53DA7F2 /* GeometryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB74CACBA5E3EB32170E4500 /* GeometryTests.swift */; };
+		BF0E1C67D2E77E538A8D6C46 /* FloorStructureBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 318E49AA73B6BB9FF0EC5A93 /* FloorStructureBuilder.swift */; };
 		D4C0A4551E4555331D01755A /* FloorplanDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B5FD443A7A344949E0E343D /* FloorplanDocument.swift */; };
 		E3699362E41B4E791EE554A5 /* RoomAnnotation.swift in Sources */ = {isa = PBXBuildFile; fileRef = C60AC3D4C2AE81DA90B83FDF /* RoomAnnotation.swift */; };
 		E8CC2ED744FC3A970CF3AC94 /* rotated-l.json in Resources */ = {isa = PBXBuildFile; fileRef = 20A3987AD3EE2275D6B92CEA /* rotated-l.json */; };
@@ -36,6 +37,7 @@
 /* Begin PBXFileReference section */
 		0D3602976A827ED45303FBAA /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		20A3987AD3EE2275D6B92CEA /* rotated-l.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "rotated-l.json"; sourceTree = "<group>"; };
+		318E49AA73B6BB9FF0EC5A93 /* FloorStructureBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloorStructureBuilder.swift; sourceTree = "<group>"; };
 		518A2FBDFC81A6F299350BE9 /* CaptureStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureStore.swift; sourceTree = "<group>"; };
 		6050229EDB84731DB788BF3A /* LiveRoomMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveRoomMap.swift; sourceTree = "<group>"; };
 		74136102206A16C8DE923420 /* RoomplanTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = RoomplanTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -68,6 +70,7 @@
 			isa = PBXGroup;
 			children = (
 				9B5FD443A7A344949E0E343D /* FloorplanDocument.swift */,
+				318E49AA73B6BB9FF0EC5A93 /* FloorStructureBuilder.swift */,
 				E651F6A18B16C62A1DCFC604 /* RoomPlanConverter.swift */,
 				E4E802A5B745413ACAC23A8D /* SVGRenderer.swift */,
 			);
@@ -233,6 +236,7 @@
 			files = (
 				4448CAD3ACA574C32911F4A5 /* CaptureStore.swift in Sources */,
 				488ED675BD25C401C5F7008B /* ContentView.swift in Sources */,
+				BF0E1C67D2E77E538A8D6C46 /* FloorStructureBuilder.swift in Sources */,
 				D4C0A4551E4555331D01755A /* FloorplanDocument.swift in Sources */,
 				996A5C0AC5696537F88B2717 /* InspectionGuide.swift in Sources */,
 				5E1FFAD73EC44270171A4A1D /* LiveRoomMap.swift in Sources */,
