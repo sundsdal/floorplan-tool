@@ -9,11 +9,18 @@ import {
 	visitSessionId,
 } from "@/lib/inspection-events";
 
+const identity = vi.hoisted(() => ({
+	getClient: vi.fn(async (_audience: string) => ({
+		getRequestHeaders: async () =>
+			new Headers({ Authorization: "Bearer identity-token" }),
+	})),
+}));
 vi.mock("google-auth-library", () => ({
 	GoogleAuth: class {
 		async getRequestHeaders() {
 			return new Headers();
 		}
+		getIdTokenClient = identity.getClient;
 	},
 }));
 vi.mock("@/lib/livekit-session", () => ({
@@ -32,6 +39,7 @@ const room = randomUUID(),
 	requestId = randomUUID();
 beforeEach(() => {
 	vi.stubEnv("INSPECTION_PUBLIC_ORIGIN", link.origin);
+	vi.stubEnv("INSPECTION_JOB_RUN_AUDIENCE", "");
 	vi.stubEnv("LIVEKIT_SESSION_SECRET", "secret");
 });
 afterEach(() => {
@@ -39,6 +47,34 @@ afterEach(() => {
 	vi.unstubAllEnvs();
 });
 describe("linked inspection delivery", () => {
+	it("preserves the visit credential and optionally adds a cached Cloud Run identity client", async () => {
+		const jobHeaders: Headers[] = [];
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (input: string | URL, init: RequestInit) => {
+				if (new URL(input).origin === link.origin)
+					jobHeaders.push(new Headers(init.headers));
+				return new Response(null, { status: 200 });
+			}),
+		);
+		await bindVisit("session", link);
+		expect(jobHeaders[0].get("authorization")).toBe(`Bearer ${link.token}`);
+		expect(jobHeaders[0].has("x-serverless-authorization")).toBe(false);
+		vi.stubEnv("INSPECTION_JOB_RUN_AUDIENCE", link.origin);
+		await bindVisit("session", link);
+		await bindVisit("session", link);
+		expect(identity.getClient).toHaveBeenCalledTimes(1);
+		expect(identity.getClient).toHaveBeenCalledWith(link.origin);
+		expect(jobHeaders[1].get("authorization")).toBe(`Bearer ${link.token}`);
+		expect(jobHeaders[1].get("x-serverless-authorization")).toBe(
+			"Bearer identity-token",
+		);
+		vi.stubEnv("INSPECTION_JOB_RUN_AUDIENCE", "https://other.test");
+		await expect(bindVisit("session", link)).rejects.toThrow(
+			"Invalid job service audience",
+		);
+		expect(jobHeaders).toHaveLength(3);
+	});
 	it("accepts another photo for an already saved request without replacing it", async () => {
 		let state = "",
 			generation = 0,
